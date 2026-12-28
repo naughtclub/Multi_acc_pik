@@ -44,6 +44,14 @@ if (!GEMINI_API_KEY) {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rand = (min, max) => min + Math.random() * (max - min);
+function maskInActions(value) {
+  if (!value || process.env.GITHUB_ACTIONS !== 'true') return;
+  const escaped = String(value)
+    .replace(/%/g, '%25')
+    .replace(/\r/g, '%0D')
+    .replace(/\n/g, '%0A');
+  console.log(`::add-mask::${escaped}`);
+}
 
 function generateUsername() {
   const words = [
@@ -144,7 +152,9 @@ async function saveToSupabase(row) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(`Supabase insert HTTP ${res.status}: ${JSON.stringify(data)}`);
+    throw new Error(
+      `Supabase insert HTTP ${res.status}: ${data?.code || ''} ${data?.message || 'insert failed'}`.trim()
+    );
   }
   return Array.isArray(data) ? data[0] : data;
 }
@@ -607,7 +617,7 @@ async function fillAndSubmitRegistration(page, otpCode, password) {
   const otpBox = await otpInput.boundingBox();
   if (otpBox) await humanClick(page, otpBox.x + otpBox.width * 0.35, otpBox.y + otpBox.height / 2);
   await otpInput.fill(otpCode);
-  console.log('Filled OTP:', otpCode);
+  console.log('Filled OTP: [hidden]');
   await sleep(350);
 
   // 2. Password & Confirm password inputs
@@ -802,9 +812,10 @@ async function getVisiblePuzzleBox(page, vp) {
 // =========================================================================
 const email = process.argv[2] || (await createGrabMailInbox());
 const password = generatePassword();
+maskInActions(password);
 
 console.log(`Email:      ${email}`);
-console.log(`Password:   ${password}`);
+console.log(`Password:   [hidden, ${password.length} chars]`);
 console.log(`Models:     ${GEMINI_MODELS.join(' -> ')}`);
 console.log(`USE_CHROME: ${USE_CHROME}`);
 console.log(`Supabase:   ${SUPABASE_URL && SUPABASE_KEY ? 'configured' : 'not configured'}`);
@@ -887,8 +898,12 @@ try {
       const body = await res.json().catch(() => null);
       const path = new URL(url).pathname;
 
-      if (path.endsWith('/v1/auth/verification')) {
-        console.log(`\n[PikPak POST ${path} HTTP ${res.status()}]:`, JSON.stringify(body));
+if (path.endsWith('/v1/auth/verification')) {
+        if (body?.verification_id) maskInActions(body.verification_id);
+        const summary = res.ok()
+          ? { channel: body?.selected_channel, expires_in: body?.expires_in }
+          : { error: body?.error, error_code: body?.error_code, error_description: body?.error_description };
+        console.log(`\n[PikPak POST ${path} HTTP ${res.status()}]:`, JSON.stringify(summary));
         if (res.ok()) {
           verificationStatus = res.status();
         }
@@ -897,13 +912,19 @@ try {
 
       console.log(`\n[PikPak POST ${path} HTTP ${res.status()}]`);
       if (!res.ok()) {
-        console.log('Auth error body:', JSON.stringify(body));
+        console.log('Auth error:', JSON.stringify({ error: body?.error, error_code: body?.error_code }));
         captured.signup_error = body;
         return;
       }
 
-      if (body?.access_token) captured.access_token = body.access_token;
-      if (body?.refresh_token) captured.refresh_token = body.refresh_token;
+      if (body?.access_token) {
+        maskInActions(body.access_token);
+        captured.access_token = body.access_token;
+      }
+      if (body?.refresh_token) {
+        maskInActions(body.refresh_token);
+        captured.refresh_token = body.refresh_token;
+      }
       if (body?.expires_in) captured.expires_in = Number(body.expires_in);
       if (body?.sub) captured.pikpak_user_id = String(body.sub);
       if (body?.user_id && !captured.pikpak_user_id) captured.pikpak_user_id = String(body.user_id);
@@ -1017,7 +1038,8 @@ try {
   if (!otpCode) {
     throw new Error(`Timed out waiting for OTP email at ${email}`);
   }
-  console.log(`OTP received: ${otpCode}`);
+  maskInActions(otpCode);
+console.log('OTP received: [hidden, 6 digits]');
 
   // Complete Registration form
   await fillAndSubmitRegistration(page, otpCode, password);
@@ -1032,7 +1054,14 @@ try {
       if (!captured.device_id && ls.device_id) captured.device_id = ls.device_id;
       if (!captured.client_id && ls.client_id) captured.client_id = ls.client_id;
       if (!captured.pikpak_user_id && ls.pikpak_user_id) captured.pikpak_user_id = ls.pikpak_user_id;
-      if (!captured.access_token && ls.access_token) captured.access_token = ls.access_token;
+     if (!captured.access_token && ls.access_token) {
+        maskInActions(ls.access_token);
+        captured.access_token = ls.access_token;
+      }
+      if (!captured.refresh_token && ls.refresh_token) {
+        maskInActions(ls.refresh_token);
+        captured.refresh_token = ls.refresh_token;
+      }
       if (!captured.refresh_token && ls.refresh_token) captured.refresh_token = ls.refresh_token;
       if (!captured.expires_in && ls.expires_in) captured.expires_in = ls.expires_in;
     }
@@ -1065,12 +1094,12 @@ try {
   console.log('\n=== Account Created ===');
   console.log('acc_no:           ', inserted?.acc_no ?? '(not saved to Supabase)');
   console.log('email:            ', accountRow.email);
-  console.log('password:         ', accountRow.password);
+console.log('password:         ', inserted ? '[saved to Supabase]' : '[hidden]');
   console.log('pikpak_user_id:   ', accountRow.pikpak_user_id);
   console.log('device_id:        ', accountRow.device_id);
   console.log('client_id:        ', accountRow.client_id);
-  console.log('access_token:     ', `${accountRow.access_token.slice(0, 24)}...`);
-  console.log('refresh_token:    ', `${accountRow.refresh_token.slice(0, 24)}...`);
+  console.log('access_token:     ', `[hidden, ${accountRow.access_token.length} chars]`);
+  console.log('refresh_token:    ', `[hidden, ${accountRow.refresh_token.length} chars]`);
   console.log('token_expires_at: ', accountRow.token_expires_at);
 } finally {
   await browser.close();
