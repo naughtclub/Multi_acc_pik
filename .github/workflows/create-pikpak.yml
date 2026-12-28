@@ -1,0 +1,40 @@
+name: Create PikPak Account
+
+on:
+  workflow_dispatch:
+
+jobs:
+  create-account:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install dependencies & Chrome
+        run: |
+          npm ci
+          npx patchright install chrome
+          npx patchright install-deps chrome
+
+      - name: Run PikPak account creator (headed via Xvfb)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELS: gemini-3.5-flash-lite,gemini-3.8-flash,gemini-4-hydrogen
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          USE_CHROME: '1'
+        run: |
+          xvfb-run -a --server-args="-screen 0 1280x900x24" node test-pikpak-ai-solver.mjs
+
+      - name: Upload debug screenshots on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pikpak-debug
+          path: debug-*.png
+          if-no-files-found: ignore
